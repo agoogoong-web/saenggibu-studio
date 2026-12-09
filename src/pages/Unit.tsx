@@ -14,11 +14,10 @@ type UnitRow = {
   draft_meta: string; memo: string; note: string; check_json: string; final_text: string; final_at: string | null;
 };
 type Data = { student: Student; unit: UnitRow; sources: Source[]; limit: number; name: string };
-type Cand = { writer: string; total: number; bad: number; warn: number; cov: string; expected: number; ungrounded: number; rare: number; judge: { 특성: number; 매력: number } | null; memo: string };
-type Meta = { chosen: "A" | "B"; judgeWhy: string; keywords: string[]; cands: Record<string, Cand>; swapped?: boolean };
+type Meta = { keywords?: string[] };
 
 const parse = <T,>(s: string, d: T): T => { try { return s ? (JSON.parse(s) as T) : d; } catch { return d; } };
-const KIND_STYLE: Record<string, string> = { 위반: "bg-pen text-white", "글자 수 초과": "bg-pen text-white", "근거 없음": "bg-warn text-white", 주의: "bg-hl text-ink" };
+const KIND_STYLE: Record<string, string> = { 위반: "bg-pen text-white", "글자 수 초과": "bg-pen text-white", "근거 없음": "bg-warn text-white", 중복: "bg-info text-white", 주의: "bg-hl text-ink" };
 
 export default function Unit() {
   const { studentId, area: rawArea } = useParams();
@@ -27,7 +26,7 @@ export default function Unit() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
   const [text, setText] = useState("");
-  const [tab, setTab] = useState<"verify" | "factcheck" | "card" | "drafts">("card");
+  const [tab, setTab] = useState<"verify" | "card">("card");
   const [stage, setStage] = useState<StageId | null>(null);
   const [runErr, setRunErr] = useState<{ msg: string; stopped?: boolean } | null>(null);
   const [saved, setSaved] = useState("");
@@ -56,12 +55,12 @@ export default function Unit() {
   const meta = parse<Meta | null>(unit.draft_meta, null);
 
   const run = async (from: StageId, force = false) => {
+    if (unit.final_at && STAGES.findIndex(s => s.id === from) <= STAGES.findIndex(s => s.id === "draft") && !confirm("확정한 글이 새 초안으로 바뀌어요. 계속할까요?")) return;
     setRunErr(null);
     const r = await runPipeline(sid, area, from, setStage, force);
     setStage(null);
     if (!r.ok) setRunErr({ msg: r.error, stopped: r.stopped });
     await load();
-    if (r.ok) setTab("drafts");
   };
   const put = async (body: Record<string, unknown>) => {
     const r = await api<{ unit: UnitRow }>(`/api/units/${sid}/${encodeURIComponent(area)}`, { method: "PUT", json: body });
@@ -71,7 +70,7 @@ export default function Unit() {
   const saveFinal = async () => {
     const u = await put({ final_text: text.trim() });
     setCheckRows(parse<Finding[]>(u.check_json, []));
-    setSaved("완성본으로 저장했어요");
+    setSaved("확정했어요. 결과 모아보기에서 전체 중복 검토와 완성본 받기를 할 수 있어요");
     setTimeout(() => setSaved(""), 2500);
   };
   const fullCheck = async () => {
@@ -99,7 +98,7 @@ export default function Unit() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight">{student.name} <span className="text-ink-3">{student.sid}</span> · {area}</h1>
           <p className="text-sm text-ink-2">{data.name} · 최대 {limit}자</p>
         </div>
-        {unit.final_at && <p className="rounded bg-ok px-2.5 py-1 text-sm font-semibold text-white">완성본 저장됨</p>}
+        {unit.final_at && <p className="rounded bg-ok px-2.5 py-1 text-sm font-semibold text-white">확정됨</p>}
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
@@ -108,21 +107,22 @@ export default function Unit() {
 
           <Panel title="초안 만들기">
             <ol className="space-y-1.5">
-              {STAGES.map((s, i) => {
-                const now = stage === s.id, done = !now && i <= doneIdx;
-                return (
-                  <li key={s.id} className="flex items-start gap-3 text-sm">
-                    <span className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${now ? "animate-pulse bg-hl text-ink" : done ? "bg-ink text-white" : "bg-slate-200 text-ink-3"}`}>{i + 1}</span>
-                    <span><b className={now ? "" : done ? "" : "text-ink-3"}>{s.label}</b> <span className="text-ink-3">{now ? "· 진행 중…" : s.help}</span></span>
-                  </li>
-                );
-              })}
+              {[
+                { id: "text", label: "글자 변환", help: "올린 파일을 글자로 바꿔요", done: sources.length > 0, now: false },
+                ...STAGES.map((s, i) => ({ id: s.id, label: s.label, help: s.help, now: stage === s.id, done: stage !== s.id && i <= doneIdx })),
+                { id: "final", label: "선생님 확인·확정", help: "고쳐 쓰고 ‘확정’을 눌러요", done: !!unit.final_at, now: false },
+              ].map((s, i) => (
+                <li key={s.id} className="flex items-start gap-3 text-sm">
+                  <span className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${s.now ? "animate-pulse bg-hl text-ink" : s.done ? "bg-ink text-white" : "bg-slate-200 text-ink-3"}`}>{i + 1}</span>
+                  <span><b className={s.now || s.done ? "" : "text-ink-3"}>{s.label}</b> <span className="text-ink-3">{s.now ? "· 진행 중…" : s.help}</span></span>
+                </li>
+              ))}
             </ol>
             {unit.verdict && <p className="mt-3 text-sm">사전 검증 판정: <b className={unit.verdict === "반려" ? "text-pen" : unit.verdict === "보류" ? "text-warn" : "text-ok"}>{unit.verdict}</b></p>}
             {runErr && (
               <div className="mt-3 rounded-md bg-pen/5 p-3 text-sm text-pen">
                 {runErr.msg}
-                {runErr.stopped && <div className="mt-2"><Button tone="danger" onClick={() => void run("factcheck", true)}>그래도 계속 만들기</Button></div>}
+                {runErr.stopped && <div className="mt-2"><Button tone="danger" onClick={() => void run("card", true)}>그래도 계속 만들기</Button></div>}
               </div>
             )}
             <div className="mt-4 flex flex-wrap gap-2">
@@ -130,10 +130,10 @@ export default function Unit() {
                 {busy ? "만드는 중… 화면을 닫지 마세요" : unit.draft ? "처음부터 다시 만들기" : "초안 만들기"}
               </Button>
               {unit.card_md && !busy && <Button onClick={() => void run("draft")}>카드로 초안만 다시 쓰기</Button>}
-              {doneIdx >= 0 && doneIdx < 3 && !busy && <Button onClick={() => void run(STAGES[doneIdx + 1].id)}>멈춘 단계부터 이어서</Button>}
+              {doneIdx >= 0 && doneIdx < STAGES.length - 1 && !busy && <Button onClick={() => void run(STAGES[doneIdx + 1].id)}>멈춘 단계부터 이어서</Button>}
             </div>
             {!sources.length && <p className="mt-2 text-xs text-ink-3">먼저 위에 학생 자료를 올려 주세요.</p>}
-            <p className="mt-3 text-xs leading-relaxed text-ink-3 [word-break:keep-all]">한 칸에 2~4분 걸려요. AI로 보내기 전에 이름·학번·연락처·학교 이름은 가려요.</p>
+            <p className="mt-3 text-xs leading-relaxed text-ink-3 [word-break:keep-all]">한 칸에 1~2분 걸려요. 작성과 검사는 모두 Claude가 해요. AI로 보내기 전에 이름·학번·연락처·학교 이름은 가려요.</p>
           </Panel>
 
           <NoteBox note={unit.note} onSave={async note => { await put({ note }); }} onRedraft={() => void run("card")} disabled={busy || !unit.verify_md} />
@@ -142,7 +142,7 @@ export default function Unit() {
         <div className="space-y-5">
           <Panel
             title="초안 고치기"
-            action={meta && <span className="text-xs text-ink-2">{meta.cands[meta.chosen]?.writer} 안 {meta.swapped ? "(바꾼 안)" : "(뽑힌 안)"}</span>}
+            action={!!meta?.keywords?.length && <span className="text-xs text-ink-2">키워드: {meta.keywords.join(" · ")}</span>}
           >
             {!text && !unit.draft ? (
               <p className="py-8 text-center text-sm text-ink-3">초안을 만들면 여기에 나와요. 직접 써도 돼요.</p>
@@ -157,8 +157,8 @@ export default function Unit() {
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button tone="quiet" onClick={() => void navigator.clipboard.writeText(text)}>복사</Button>
-                <Button disabled={checking || !text} onClick={() => void fullCheck()}>{checking ? "점검 중…" : "점검하기"}</Button>
-                <Button tone="primary" disabled={!text.trim()} onClick={() => void saveFinal()}>완성본 저장</Button>
+                <Button disabled={checking || !text} onClick={() => void fullCheck()}>{checking ? "검사 중…" : "고친 글 다시 검사"}</Button>
+                <Button tone="primary" disabled={!text.trim()} onClick={() => void saveFinal()}>확인하고 확정</Button>
               </div>
             </div>
             {saved && <p className="mt-2 text-sm font-semibold text-ok" role="status">{saved}</p>}
@@ -167,7 +167,7 @@ export default function Unit() {
                 빈칸: {(text.match(PLACEHOLDER) ?? []).map((b, i) => <mark key={i} className="mr-1 rounded bg-hl/70 px-1">{b}</mark>)}
               </p>
             )}
-            <Findings rows={checkRows ?? live} title={checkRows ? "점검 결과" : "지금 글의 기계 점검"} />
+            <Findings rows={checkRows ?? live} title={checkRows ? "검증관·문체·중복 검사 결과" : "지금 글의 문체 검사"} />
             {unit.memo && (
               <details className="mt-4 text-sm">
                 <summary className="cursor-pointer font-semibold text-ink-2">작성 메모</summary>
@@ -178,17 +178,13 @@ export default function Unit() {
 
           <Panel title="만든 과정 보기">
             <div className="mb-3 flex flex-wrap gap-1" role="tablist">
-              {([["verify", "사전 검증", unit.verify_md], ["factcheck", "사실확인", unit.factcheck_md], ["card", "활동 카드", unit.card_md], ["drafts", "두 초안", unit.draft]] as const).map(([k, l, has]) => (
+              {([["verify", "사전 검증", unit.verify_md], ["card", "정리(활동 카드)", unit.card_md]] as const).map(([k, l, has]) => (
                 <button key={k} role="tab" aria-selected={tab === k} disabled={!has} onClick={() => setTab(k)}
                   className={`rounded px-3 py-1.5 text-sm ${tab === k ? "bg-ink font-semibold text-white" : "text-ink-2 hover:bg-slate-100 disabled:text-slate-300"}`}>{l}</button>
               ))}
             </div>
             {tab === "verify" && (unit.verify_md ? <Markdown text={unit.verify_md} /> : <Empty />)}
-            {tab === "factcheck" && (unit.factcheck_md ? <Markdown text={unit.factcheck_md} /> : <Empty />)}
             {tab === "card" && (unit.card_md ? <Markdown text={unit.card_md} /> : <Empty />)}
-            {tab === "drafts" && (meta ? (
-              <Drafts meta={meta} unit={unit} onPick={async () => { const u = await put({ swap: true }); setText(u.draft); setCheckRows(null); }} onLoad={t => { setText(t); setCheckRows(null); }} />
-            ) : <Empty />)}
           </Panel>
         </div>
       </div>
@@ -212,37 +208,6 @@ function Findings({ rows, title }: { rows: Finding[]; title: string }) {
           ))}
         </ul>
       )}
-    </div>
-  );
-}
-
-function Drafts({ meta, unit, onPick, onLoad }: { meta: Meta; unit: UnitRow; onPick: () => Promise<void>; onLoad: (t: string) => void }) {
-  const other = meta.chosen === "A" ? "B" : "A";
-  const rows = [meta.chosen, other].filter(k => meta.cands[k]);
-  return (
-    <div className="space-y-4">
-      {meta.judgeWhy && <p className="text-sm text-ink-2 [word-break:keep-all]">면접위원 평가: {meta.judgeWhy}</p>}
-      {meta.keywords.length > 0 && <p className="text-sm">키워드: {meta.keywords.map(k => <span key={k} className="mr-1 rounded bg-slate-100 px-1.5 py-0.5">{k}</span>)}</p>}
-      {rows.map(k => {
-        const c = meta.cands[k];
-        const body = k === meta.chosen ? unit.draft : unit.draft_alt;
-        return (
-          <div key={k} className={`rounded-md border p-3 ${k === meta.chosen ? "border-ink" : "border-slate-200"}`}>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-bold">{c.writer} 안 {k === meta.chosen && <span className="ml-1 rounded bg-ink px-1.5 py-0.5 text-xs text-white">지금 쓰는 안</span>}</p>
-              <p className="text-xs tabular-nums text-ink-2">
-                점수 {c.total} · 위반 {c.bad} · 주의 {c.warn} · 근거 없음 {c.ungrounded} · 키워드 {c.cov}
-                {c.judge && ` · 특성 ${c.judge.특성} · 매력 ${c.judge.매력}`} · 희소성 {c.rare}
-              </p>
-            </div>
-            <p className="text-[14px] leading-[1.8] [word-break:keep-all]">{body}</p>
-            <div className="mt-2 flex gap-2">
-              {k !== meta.chosen && body && <Button onClick={() => void onPick()}>이 안으로 바꾸기</Button>}
-              {k === meta.chosen && <Button tone="quiet" onClick={() => onLoad(body)}>편집 칸에 다시 넣기</Button>}
-            </div>
-          </div>
-        );
-      })}
     </div>
   );
 }

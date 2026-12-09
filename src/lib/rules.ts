@@ -50,7 +50,7 @@ const ENDING = /(함|임|음|됨|보임|냄|짐|김|림|줌|움|봄|옴|힘|침|
 /** 빈칸 하나에 선생님이 채울 것으로 보는 글자 수 */
 export const BLANK_CHARS = 40;
 
-export type Finding = { kind: "위반" | "주의" | "글자 수 초과" | "근거 없음"; where: string; problem: string; fix: string };
+export type Finding = { kind: "위반" | "주의" | "글자 수 초과" | "근거 없음" | "중복"; where: string; problem: string; fix: string };
 
 export const blanks = (body: string) => (body.match(PLACEHOLDER) ?? []).length;
 export const bare = (body: string) => body.replace(PLACEHOLDER, "").trim();

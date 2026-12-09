@@ -1,12 +1,13 @@
 import { api } from "./api";
 import type { Area } from "./rules";
 
+// 자동으로 도는 단계(2~6). 1 글자 변환은 자료를 올릴 때, 7 확정은 선생님이 한다.
 export const STAGES = [
-  { id: "verify", label: "사전 검증", help: "자료가 기재 가능한지, 무엇을 확인할지 봐요" },
-  { id: "factcheck", label: "사실확인", help: "책·개념·활동을 웹에서 찾아 확인해요" },
-  { id: "card", label: "활동 카드", help: "확인된 사실과 키워드만 모아요" },
-  { id: "draft", label: "두 초안 비교", help: "두 AI가 따로 쓰고 면접위원 관점으로 골라요" },
-  { id: "check", label: "최종 점검", help: "금지어·글자 수·근거 없는 문장을 찾아요" },
+  { id: "verify", label: "사전 검증", help: "기재할 수 있는 자료인지, 확인할 점이 있는지 봐요" },
+  { id: "card", label: "정리", help: "확인된 사실과 키워드만 활동 카드로 모아요" },
+  { id: "draft", label: "초안 작성", help: "Claude가 활동 카드로 초안을 써요" },
+  { id: "ground", label: "검증관", help: "문장마다 카드에 근거가 있는지 확인해요" },
+  { id: "style", label: "문체·중복 검사", help: "금지어·종결어미·글자 수·다른 학생과 겹침을 봐요" },
 ] as const;
 export type StageId = (typeof STAGES)[number]["id"];
 

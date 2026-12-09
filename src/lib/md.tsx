@@ -1,4 +1,4 @@
-// AI가 쓴 검증·사실확인·활동 카드(마크다운)를 화면에 그리는 작은 변환기: 제목, 표, 목록, 문단, 굵게, 링크.
+// AI가 쓴 사전 검증·활동 카드(마크다운)를 화면에 그리는 작은 변환기: 제목, 표, 목록, 문단, 굵게, 링크.
 import type { ReactNode } from "react";
 
 function inline(text: string, key: string): ReactNode[] {

@@ -44,7 +44,7 @@ export default function Results() {
     <div>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <h1 className="text-2xl font-bold tracking-tight">결과 모아보기</h1>
-        <a href={`/api/export.csv?area=${encodeURIComponent(area)}`} className="rounded-md bg-ink px-4 py-2 text-sm font-semibold text-white">{area} 완성본 엑셀로 받기</a>
+        <a href={`/api/export.csv?area=${encodeURIComponent(area)}`} className="rounded-md bg-ink px-4 py-2 text-sm font-semibold text-white">{area} 완성본 받기(엑셀)</a>
       </div>
       <div className="mb-3 flex flex-wrap gap-1">
         {AREAS.map(a => (
@@ -55,7 +55,7 @@ export default function Results() {
         {([["all", "전체"], ["todo", "미완성"], ["blank", "빈칸 남음"], ["warn", "경고"]] as const).map(([k, l]) => (
           <button key={k} onClick={() => setFilter(k)} className={`rounded-full px-3 py-1 ${filter === k ? "bg-ink text-white" : "bg-white text-ink-2 ring-1 ring-slate-300"}`}>{l}</button>
         ))}
-        <Button className="ml-auto" onClick={() => setDup(d => !d)}>{dup ? "중복 검토 닫기" : "완성본끼리 비슷한 문장 찾기"}</Button>
+        <Button className="ml-auto" onClick={() => setDup(d => !d)}>{dup ? "중복 검토 닫기" : "완성본 전체 중복 검토"}</Button>
       </div>
       <ErrorLine>{err}</ErrorLine>
 
