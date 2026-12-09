@@ -5,15 +5,17 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tsc -b && vite build",
-    "db:init": "node scripts/db-init.mjs",
-    "check": "node ../_tools/check.mjs ."
+    "db:init": "node scripts/db-init.mjs"
   },
   "dependencies": {
     "hono": "^4.10.2",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.545.0",
+    "pdfjs-dist": "^4.10.38",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "react-router": "^7.9.4"
+    "react-router": "^7.9.4",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261006.1",

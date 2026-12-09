@@ -66,7 +66,10 @@
   --color-ground: #ffffff;
   --color-ground-2: #f4f5f7;
   --color-surface: #ffffff;
-  --color-ink: #15181d;
+  --color-ink: #14233c;
+  --color-paper: #f3f5f8;
+  --color-hl: #f6dc5c;
+  --color-pen: #c3352b;
   --color-ink-2: #4a5160;
   --color-ink-3: #7c8595;
   --color-line: #e4e7ec;
@@ -77,7 +80,7 @@
   --color-ring: #15181d;         /* focus ring (`:focus-visible`) */
 
   /* --- state colors: text-ok, bg-warn/15, border-danger … — never the only indicator --- */
-  --color-ok: #1f7a4d;
+  --color-ok: #2a7655;
   --color-warn: #a86b12;
   --color-danger: #b42318;
   --color-info: #1d5fb8;
