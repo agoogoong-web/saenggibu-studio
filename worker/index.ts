@@ -1,10 +1,10 @@
 // /api 는 여기서, 나머지 화면은 정적 파일(ASSETS)이 처리한다.
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
-import { type Area, AREAS, areasFor, commonPhrases, isArea, LIMIT, mechanical, NAME } from "../src/lib/rules";
+import { type Area, AREAS, areasFor, commonPhrases, type Finding, isArea, LIMIT, mechanical, NAME } from "../src/lib/rules";
 import {
-  AiError, cardFacts, factLines, cardPrompt, chat, draftPrompt, factcheck, fullCheck, grounding, judgePrompt, keywords, mask, MODELS,
-  ocr, parseJudge, rarity, score, splitDraft, unfence, verdictOf, verifyPrompt, WRITER_LABEL, type Env,
+  AiError, cardFacts, cardPrompt, chat, draftPrompt, dupFindings, factLines, fullCheck, grounding, keywords, mask, MODELS,
+  ocr, splitDraft, unfence, verdictOf, verifyPrompt, type Env,
 } from "./ai";
 import { type Bindings as Base, bad, checkSecret, clean, csv, describeError, hashSecret, rateLimited } from "./lib";
 
@@ -230,91 +230,65 @@ app.get("/units/:sid/:area", async c => {
   return c.json({ student, unit, sources, limit: LIMIT[p.area], name: NAME[p.area] });
 });
 
-const STAGES = ["verify", "factcheck", "card", "draft", "check"] as const;
+// 2 사전 검증 → 3 정리 → 4 초안 작성 → 5 검증관 → 6 문체·중복검사관 (1 글자 변환은 올릴 때, 7 확정은 선생님)
+const STAGES = ["verify", "card", "draft", "ground", "style"] as const;
 type Stage = (typeof STAGES)[number];
+
+async function othersOf(c: C, area: Area, studentId: number) {
+  const { results } = await c.env.DB.prepare("SELECT s.name, CASE WHEN u.final_text <> '' THEN u.final_text ELSE u.draft END AS text FROM units u JOIN students s ON s.id = u.student_id WHERE u.area = ? AND u.student_id <> ? AND (u.final_text <> '' OR u.draft <> '')")
+    .bind(area, studentId).all<{ name: string; text: string }>();
+  return results;
+}
 
 async function runStage(c: C, stage: Stage, student: Student, unit: Unit, force: boolean) {
   const env = c.env, area = unit.area;
   const { results: roster } = await c.env.DB.prepare("SELECT name, sid FROM students").all<{ name: string; sid: string }>();
   const m = (t: string) => mask(t, student, roster);
   const areaNote = (await c.env.DB.prepare("SELECT body FROM area_notes WHERE area = ?").bind(area).first<{ body: string }>())?.body ?? "";
+  const report = async () => {
+    const { results } = await c.env.DB.prepare("SELECT title, body FROM sources WHERE student_id = ? AND area = ? ORDER BY id").bind(student.id, area).all<{ title: string; body: string }>();
+    return m(results.map(r => `### ${r.title}\n${r.body}`).join("\n\n"));
+  };
 
   if (stage === "verify") {
-    const { results } = await c.env.DB.prepare("SELECT title, body FROM sources WHERE student_id = ? AND area = ? ORDER BY id").bind(student.id, area).all<{ title: string; body: string }>();
-    if (!results.length) throw new AiError("먼저 학생 자료를 올려 주세요.");
-    const report = m(results.map(r => `### ${r.title}\n${r.body}`).join("\n\n"));
-    const md = unfence(await chat(env, MODELS.verify, [{ role: "user", content: verifyPrompt(area, report) }], 6000));
+    const r = await report();
+    if (!r) throw new AiError("먼저 학생 자료를 올려 주세요.");
+    const md = unfence(await chat(env, MODELS.verify, [{ role: "user", content: verifyPrompt(area, r) }], 6000));
     const verdict = verdictOf(md);
     await saveUnit(c, unit.id, { verify_md: m(md), verdict, stage: "verify" });
     return { stop: verdict === "반려" && !force };
   }
-  if (stage === "factcheck") {
-    const md = await factcheck(env, area, unit.verify_md);
-    await saveUnit(c, unit.id, { factcheck_md: m(md), stage: "factcheck" });
-    return { stop: false };
-  }
   if (stage === "card") {
-    const { results } = await c.env.DB.prepare("SELECT title, body FROM sources WHERE student_id = ? AND area = ? ORDER BY id").bind(student.id, area).all<{ title: string; body: string }>();
     const teacher = [
       student.career && `- 진로 희망: ${student.career}`,
       student.keywords && `- [선생님이 정한 키워드]: ${student.keywords}`,
       student.traits && `- 특성: ${student.traits}`,
       unit.note && `- 이 영역 관찰: ${unit.note}`,
     ].filter(Boolean).join("\n");
-    const md = unfence(await chat(env, MODELS.card, [{ role: "user", content: cardPrompt(area, {
-      verify: unit.verify_md, fact: unit.factcheck_md, report: m(results.map(r => `### ${r.title}\n${r.body}`).join("\n\n")), teacher: m(teacher), areaNote,
-    }) }], 8000));
+    const md = unfence(await chat(env, MODELS.card, [{ role: "user", content: cardPrompt(area, { verify: unit.verify_md, report: await report(), teacher: m(teacher), areaNote }) }], 8000));
     await saveUnit(c, unit.id, { card_md: m(md), stage: "card" });
     return { stop: false };
   }
   if (stage === "draft") {
-    if (!unit.card_md) throw new AiError("활동 카드가 아직 없어요.");
-    if (factLines(unit.card_md) < 2) throw new AiError("활동 카드에 확인된 사실이 거의 없어 초안을 쓰지 않았어요. ‘만든 과정 보기’의 활동 카드 4장을 보고, 관찰 메모를 적거나 자료를 더 올린 뒤 다시 만들어 주세요.");
-    const { results: others } = await c.env.DB.prepare("SELECT CASE WHEN final_text <> '' THEN final_text ELSE draft END AS t FROM units WHERE area = ? AND student_id <> ? AND (final_text <> '' OR draft <> '')").bind(area, student.id).all<{ t: string }>();
-    const otherTexts = others.map(o => o.t);
-    const avoid = commonPhrases(otherTexts);
-    const prompt = draftPrompt(area, unit.card_md, areaNote, avoid);
-    const kws = keywords(unit.card_md);
-    const facts = cardFacts(unit.card_md);
-    const write = async (model: string) => {
-      try {
-        const d = splitDraft(await chat(env, model, [{ role: "user", content: prompt }], 5000));
-        if (!d.body) return null;
-        const body = m(d.body);
-        const ung = await grounding(env, facts, body).catch(() => []);
-        return { ...d, body, ungrounded: ung.length, score: score(area, body, ung.length, kws), rare: rarity(body, otherTexts) };
-      } catch (e) {
-        console.error(`[draft] ${model} ${describeError(e)}`);
-        return null;
-      }
-    };
-    const [A, B] = await Promise.all([write(MODELS.writerA), write(MODELS.writerB)]);
-    if (!A && !B) throw new AiError("초안을 받지 못했어요. 다시 시도해 주세요.");
-    let judge: { A?: { 특성: number; 매력: number }; B?: { 특성: number; 매력: number }; why: string } = { why: "" };
-    if (A && B) {
-      const flip = Math.random() < 0.5; // 순서 치우침을 막으려고 무작위로 A/B 자리를 바꾼다
-      const [first, second] = flip ? [B, A] : [A, B];
-      const j = parseJudge(await chat(env, MODELS.judge, [{ role: "user", content: judgePrompt(area, kws, first.body, second.body) }], 2000).catch(() => ""));
-      if (j) {
-        const name = (s: string) => s.replace(/(^|[^A-Za-z])([AB])(?![A-Za-z])\s?안?/g, (_m, pre: string, k: "A" | "B") => `${pre}${WRITER_LABEL[(k === "A") !== flip ? "A" : "B"]} 안`);
-        judge = flip ? { A: j.B, B: j.A, why: name(j.이유 ?? "") } : { A: j.A, B: j.B, why: name(j.이유 ?? "") };
-      }
-    }
-    const total = (d: NonNullable<typeof A>, k: "A" | "B") => d.score.total + (judge[k] ? 4 * (Number(judge[k]!.특성) + Number(judge[k]!.매력)) : 0) + d.rare;
-    const cand = [A && { key: "A" as const, d: A, total: total(A, "A") }, B && { key: "B" as const, d: B, total: total(B, "B") }].filter(Boolean) as { key: "A" | "B"; d: NonNullable<typeof A>; total: number }[];
-    cand.sort((x, y) => y.total - x.total);
-    const [best, alt] = cand;
-    const meta = {
-      chosen: best.key, judgeWhy: judge.why, keywords: kws,
-      cands: Object.fromEntries(cand.map(x => [x.key, { writer: WRITER_LABEL[x.key], ...x.d.score, base: x.d.score.total, total: Math.round(x.total * 10) / 10, ungrounded: x.d.ungrounded, rare: x.d.rare, judge: judge[x.key] ?? null, memo: x.d.memo }])),
-    };
-    await saveUnit(c, unit.id, { draft: best.d.body, draft_alt: alt?.d.body ?? "", memo: best.d.memo, draft_meta: JSON.stringify(meta), stage: "draft" });
+    if (!unit.card_md) throw new AiError("정리(활동 카드)가 아직 없어요.");
+    if (factLines(unit.card_md) < 2) throw new AiError("정리 단계에서 확인된 사실이 거의 없어 초안을 쓰지 않았어요. ‘만든 과정 보기’의 활동 카드를 보고, 관찰 메모를 적거나 자료를 더 올린 뒤 다시 만들어 주세요.");
+    const others = await othersOf(c, area, student.id);
+    const avoid = commonPhrases(others.map(o => o.text));
+    const d = splitDraft(await chat(env, MODELS.writer, [{ role: "user", content: draftPrompt(area, unit.card_md, areaNote, avoid) }], 5000));
+    if (!d.body) throw new AiError("초안을 받지 못했어요. 다시 시도해 주세요.");
+    await saveUnit(c, unit.id, { draft: m(d.body), draft_alt: "", memo: d.memo, draft_meta: JSON.stringify({ keywords: keywords(unit.card_md) }), check_json: "", final_text: "", final_at: null, stage: "draft" });
     return { stop: false };
   }
-  // check
-  const text = unit.final_text || unit.draft;
-  const rows = await fullCheck(env, area, text, unit.card_md);
-  await saveUnit(c, unit.id, { check_json: JSON.stringify(rows), stage: "check" });
+  const text = unit.draft;
+  if (stage === "ground") {
+    const rows: Finding[] = (await grounding(env, cardFacts(unit.card_md), text)).map(g => ({ kind: "근거 없음", where: g.sentence.slice(0, 60), problem: g.why || "활동 카드에 없는 내용", fix: "지우거나 근거 확인" }));
+    await saveUnit(c, unit.id, { check_json: JSON.stringify(rows), stage: "ground" });
+    return { stop: false };
+  }
+  // style: 문체·중복검사관
+  const prev = (() => { try { return (JSON.parse(unit.check_json || "[]") as Finding[]).filter(r => r.kind === "근거 없음"); } catch { return []; } })();
+  const rows = [...prev, ...mechanical(area, text), ...dupFindings(text, await othersOf(c, area, student.id))];
+  await saveUnit(c, unit.id, { check_json: JSON.stringify(rows), stage: "style" });
   return { stop: false };
 }
 
@@ -345,17 +319,7 @@ app.put("/units/:sid/:area", async c => {
   if ("final_text" in b) {
     f.final_text = clean(b.final_text, 3000);
     f.final_at = f.final_text ? new Date().toISOString() : null;
-    f.check_json = JSON.stringify(mechanical(p.area, f.final_text));
-  }
-  if (b.swap === true && unit.draft_alt) {
-    f.draft = unit.draft_alt;
-    f.draft_alt = unit.draft;
-    try {
-      const meta = JSON.parse(unit.draft_meta);
-      meta.chosen = meta.chosen === "A" ? "B" : "A";
-      meta.swapped = true;
-      f.draft_meta = JSON.stringify(meta);
-    } catch { /* 메타 없음 */ }
+    f.check_json = JSON.stringify([...mechanical(p.area, f.final_text), ...dupFindings(f.final_text, await othersOf(c, p.area, p.studentId))]);
   }
   if (!Object.keys(f).length) return bad(c, "바꿀 내용이 없어요");
   await saveUnit(c, unit.id, f);
@@ -369,7 +333,7 @@ app.post("/units/:sid/:area/check", async c => {
   const b = await c.req.json().catch(() => ({})) as { text?: unknown };
   const text = clean(b.text, 3000);
   try {
-    const rows = await fullCheck(c.env, p.area, text, unit.card_md);
+    const rows = await fullCheck(c.env, p.area, text, unit.card_md, await othersOf(c, p.area, p.studentId));
     await saveUnit(c, unit.id, { check_json: JSON.stringify(rows) });
     return c.json({ rows });
   } catch (e) {
